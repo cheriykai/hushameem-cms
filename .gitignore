@@ -1,5 +1,6 @@
 node_modules/
 .env
+.render-staging-password.txt
 data/*.bak
 data/uploads/*
 !data/uploads/.gitkeep
