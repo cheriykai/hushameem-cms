@@ -2,7 +2,7 @@ services:
   - type: web
     name: hushameem-cms-staging
     runtime: docker
-    plan: starter
+    plan: free
     region: singapore
     healthCheckPath: /
     envVars:
@@ -20,7 +20,3 @@ services:
         sync: false
       - key: SESSION_SECRET
         generateValue: true
-    disk:
-      name: cms-data
-      mountPath: /app/data
-      sizeGB: 1

@@ -6,9 +6,10 @@ This project is ready to run as a Docker web service on Render.
 
 - It can build directly from the existing `Dockerfile`.
 - It provides a public `onrender.com` staging URL.
-- It supports persistent disks, which this CMS needs because article edits and uploads are stored under `data`.
+- It can run as a free temporary preview.
+- For a production-like CMS preview, it can also use a persistent disk, which this CMS needs because article edits and uploads are stored under `data`.
 
-Persistent disks require a paid Render web service. The blueprint uses the smallest service plan and a 1 GB disk for staging.
+The current blueprint uses Render's free instance type for a temporary client preview. Admin edits and uploaded images are not durable on the free instance because the filesystem is ephemeral.
 
 ## Deploy Steps
 
@@ -27,9 +28,18 @@ Useful URLs after deploy:
 
 ## Data Persistence
 
-Render mounts a persistent disk at `/app/data`. The app writes `articles.json` and uploaded article images there.
+On the free temporary preview, Render does not mount a persistent disk. The app writes `articles.json` and uploaded article images to the service filesystem, but those changes can be lost on restart or redeploy.
 
-On the first boot, if the disk is empty, the app copies the bundled seed content from `/app/seed-data` into `/app/data`. After that, admin edits stay on the disk across deploys and restarts.
+On boot, if `/app/data` is empty, the app copies the bundled seed content from `/app/seed-data` into `/app/data`.
+
+For a durable staging or production deployment, upgrade the service to a paid Render plan and add this disk config back to `render.yaml`:
+
+```yaml
+    disk:
+      name: cms-data
+      mountPath: /app/data
+      sizeGB: 1
+```
 
 ## Admin Credentials
 
