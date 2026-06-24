@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: hushameem-cms-staging
+    runtime: docker
+    plan: starter
+    region: singapore
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 3000
+      - key: DATA_DIR
+        value: /app/data
+      - key: SEED_DATA_DIR
+        value: /app/seed-data
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+    disk:
+      name: cms-data
+      mountPath: /app/data
+      sizeGB: 1

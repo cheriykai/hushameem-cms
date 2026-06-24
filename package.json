@@ -1,0 +1,17 @@
+{
+  "name": "hushameem-lightweight-cms",
+  "version": "1.0.0",
+  "description": "A lightweight bilingual Dhivehi-first article website with search and a small admin publishing backend.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "smoke": "node scripts/smoke-test.js"
+  },
+  "keywords": [
+    "dhivehi",
+    "cms",
+    "blog",
+    "search"
+  ],
+  "license": "UNLICENSED"
+}
