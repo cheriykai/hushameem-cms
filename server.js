@@ -76,7 +76,7 @@ function seedArticles() {
       status: "published",
       featured: true,
       date: "2026-06-01",
-      tags: ["corruption", "governance", "justice"],
+      tags: { dv: ["corruption", "governance", "justice"], en: [] },
       title: {
         dv: "ކޮރަޕްޝަންގެ މައްސަލަ ބެލުމަށް އޭސީސީ އުވާލުން",
         en: "Replacing the ACC to Tackle Corruption"
@@ -98,7 +98,7 @@ function seedArticles() {
       status: "published",
       featured: false,
       date: "2026-05-10",
-      tags: ["law", "courts", "free expression"],
+      tags: { dv: ["law", "courts", "free expression"], en: [] },
       title: {
         dv: "ޝަރީޢަތުގައި ހިނގާ މައްސަލަތަކާ ގުޅިގެން އަނގަ ބަންދުކުރުވުން",
         en: "Gag Orders in Ongoing Court Cases"
@@ -120,7 +120,7 @@ function seedArticles() {
       status: "published",
       featured: false,
       date: "2026-02-06",
-      tags: ["society", "domestic violence", "policy"],
+      tags: { dv: ["society", "domestic violence", "policy"], en: [] },
       title: {
         dv: "އަނިޔާކުރާ މީހާ ބަލަހައްޓާ މަރުކަޒު",
         en: "A Centre for Domestic Violence Offenders"
@@ -142,7 +142,7 @@ function seedArticles() {
       status: "published",
       featured: false,
       date: "2026-01-26",
-      tags: ["law", "society", "gambling"],
+      tags: { dv: ["law", "society", "gambling"], en: [] },
       title: {
         dv: "ޖުވާކުޅުން މަނާކުރުން",
         en: "Banning Gambling"
@@ -262,6 +262,14 @@ function hasArticleLanguage(article, lang) {
   return Boolean(pickStrict(article.title, lang) && pickStrict(article.body, lang));
 }
 
+function getArticleTags(article, lang) {
+  if (!article) return [];
+  const tags = article.tags;
+  if (Array.isArray(tags)) return lang === "dv" ? tags : [];
+  if (!tags || typeof tags !== "object") return [];
+  return Array.isArray(tags[lang]) ? tags[lang] : [];
+}
+
 function hasBookLanguage(book, lang) {
   return Boolean(pickStrict(book.title, lang));
 }
@@ -343,7 +351,7 @@ function articleHaystack(article, lang) {
   return [
     article.slug,
     article.date,
-    ...(article.tags || []),
+    ...getArticleTags(article, lang),
     article.title?.[lang],
     article.excerpt?.[lang],
     article.body?.[lang]
@@ -367,11 +375,11 @@ function tagKey(tag) {
   return normalizeQuery(tag);
 }
 
-function getPublishedTags(articles) {
+function getPublishedTags(articles, lang) {
   const tags = new Map();
 
   for (const article of articles) {
-    for (const tag of article.tags || []) {
+    for (const tag of getArticleTags(article, lang)) {
       const clean = String(tag || "").trim();
       if (!clean) continue;
       const key = tagKey(clean);
@@ -382,10 +390,17 @@ function getPublishedTags(articles) {
   return Array.from(tags.values()).sort((a, b) => a.localeCompare(b));
 }
 
-function filterArticlesByTag(articles, selectedTag) {
+function filterArticlesByTag(articles, selectedTag, lang) {
   const selected = tagKey(selectedTag);
   if (!selected) return articles;
-  return articles.filter((article) => (article.tags || []).some((tag) => tagKey(tag) === selected));
+  return articles.filter((article) => getArticleTags(article, lang).some((tag) => tagKey(tag) === selected));
+}
+
+function parseTags(value) {
+  return String(value || "")
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean);
 }
 
 function langPrefix(lang) {
@@ -857,8 +872,8 @@ function renderHome({ lang, articles, query, selectedTag, page, currentUrl }) {
   const published = articles.filter(
     (article) => article.status === "published" && hasArticleLanguage(article, lang)
   );
-  const tags = getPublishedTags(published);
-  const tagged = filterArticlesByTag(published, selectedTag);
+  const tags = getPublishedTags(published, lang);
+  const tagged = filterArticlesByTag(published, selectedTag, lang);
   const filtered = searchArticles(tagged, query, lang);
   const featured = !query && !selectedTag
     ? published.find((article) => article.featured) || published[0]
@@ -1312,10 +1327,16 @@ function renderArticleForm({ article, session, error = "" }) {
           </fieldset>
         </div>
 
-        <label>
-          <span>Tags</span>
-          <input name="tags" value="${escapeAttr((article?.tags || []).join(", "))}" placeholder="law, society, justice">
-        </label>
+        <div class="form-grid">
+          <label>
+            <span>Dhivehi tags</span>
+            <input name="tags_dv" dir="rtl" value="${escapeAttr(getArticleTags(article, "dv").join(", "))}" placeholder="ޤާނޫނު, މުޖުތަމަޢު">
+          </label>
+          <label>
+            <span>English tags</span>
+            <input name="tags_en" value="${escapeAttr(getArticleTags(article, "en").join(", "))}" placeholder="law, society, justice">
+          </label>
+        </div>
 
         <fieldset class="image-upload-field">
           <legend>Article image</legend>
@@ -1672,10 +1693,10 @@ async function makeArticleFromForm(form, articles) {
     status: form.get("status") === "published" ? "published" : "draft",
     featured: form.get("featured") === "on",
     date: String(form.get("date") || new Date().toISOString().slice(0, 10)),
-    tags: String(form.get("tags") || "")
-      .split(",")
-      .map((tag) => tag.trim())
-      .filter(Boolean),
+    tags: {
+      dv: parseTags(form.get("tags_dv") ?? form.get("tags")),
+      en: parseTags(form.get("tags_en"))
+    },
     title: {
       dv: titleDv,
       en: titleEn

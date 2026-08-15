@@ -68,7 +68,7 @@ async function main() {
         status: "published",
         featured: false,
         date: "2026-06-26",
-        tags: ["language"],
+        tags: { dv: ["language"], en: [] },
         title: { dv: "Dhivehi only smoke test", en: "" },
         excerpt: { dv: "Visible only on the Dhivehi side.", en: "" },
         body: { dv: "This article should not appear on the English site.", en: "" },
@@ -81,7 +81,7 @@ async function main() {
         status: "published",
         featured: false,
         date: "2026-06-25",
-        tags: ["language"],
+        tags: { dv: [], en: ["language"] },
         title: { dv: "", en: "English only smoke test" },
         excerpt: { dv: "", en: "Visible only on the English side." },
         body: { dv: "", en: "This article should not appear on the Dhivehi site." },
@@ -109,7 +109,12 @@ async function main() {
 
     const tagFiltered = await expectOk(await fetch(`${base}/?tag=language`), "Tag filter");
     if (!tagFiltered.includes("dhivehi-only-smoke-test")) throw new Error("Tag filter missing matching article.");
+    if (tagFiltered.includes("english-only-smoke-test")) throw new Error("English-only tag leaked into Dhivehi tag filter.");
     if (!tagFiltered.includes("tag-filter-bar")) throw new Error("Tag filter bar missing from homepage.");
+
+    const englishTagFiltered = await expectOk(await fetch(`${base}/en?tag=language`), "English tag filter");
+    if (!englishTagFiltered.includes("english-only-smoke-test")) throw new Error("English tag filter missing matching article.");
+    if (englishTagFiltered.includes("dhivehi-only-smoke-test")) throw new Error("Dhivehi-only tag leaked into English tag filter.");
 
     const article = await expectOk(await fetch(`${base}/articles/ban-gambling`), "Article page");
     if (!article.includes("ޖުވާކުޅުން")) throw new Error("Article page content missing.");
@@ -170,7 +175,8 @@ async function main() {
     form.append("title_en", "Image upload smoke test");
     form.append("excerpt_en", "Image upload excerpt");
     form.append("body_en", "Image upload body.");
-    form.append("tags", "test");
+    form.append("tags_dv", "test-dv");
+    form.append("tags_en", "test-en");
     form.append("image_alt_dv", "ޓެސްޓް ފޮޓޯ");
     form.append("image_alt_en", "Test image");
     form.append("image", new Blob([png], { type: "image/png" }), "test.png");
