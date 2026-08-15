@@ -8,9 +8,11 @@ const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, "data");
 const ARTICLES_FILE = path.join(DATA_DIR, "articles.json");
+const BOOKS_FILE = path.join(DATA_DIR, "books.json");
 const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
 const SEED_DATA_DIR = process.env.SEED_DATA_DIR || path.join(ROOT, "seed-data");
 const SEED_ARTICLES_FILE = path.join(SEED_DATA_DIR, "articles.json");
+const SEED_BOOKS_FILE = path.join(SEED_DATA_DIR, "books.json");
 const SEED_UPLOADS_DIR = path.join(SEED_DATA_DIR, "uploads");
 const PORT = Number(process.env.PORT || 3000);
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME || "admin";
@@ -20,7 +22,7 @@ const SESSION_SECRET =
 const SESSION_TTL_SECONDS = 60 * 60 * 8;
 const MAX_IMAGE_SIZE = 1024 * 1024 * 2;
 const MAX_BODY_SIZE = 1024 * 1024 * 4;
-const ASSET_VERSION = "20260624-15";
+const ASSET_VERSION = "20260815-1";
 const ARTICLES_PER_PAGE = 6;
 const ALLOWED_IMAGE_TYPES = new Map([
   ["image/jpeg", [".jpg", ".jpeg"]],
@@ -159,6 +161,10 @@ function seedArticles() {
   ];
 }
 
+function seedBooks() {
+  return [];
+}
+
 async function ensureData() {
   await fsp.mkdir(DATA_DIR, { recursive: true });
   await fsp.mkdir(UPLOADS_DIR, { recursive: true });
@@ -168,6 +174,14 @@ async function ensureData() {
       await fsp.copyFile(SEED_ARTICLES_FILE, ARTICLES_FILE);
     } else {
       await writeJson(ARTICLES_FILE, seedArticles());
+    }
+  }
+
+  if (!fs.existsSync(BOOKS_FILE)) {
+    if (fs.existsSync(SEED_BOOKS_FILE)) {
+      await fsp.copyFile(SEED_BOOKS_FILE, BOOKS_FILE);
+    } else {
+      await writeJson(BOOKS_FILE, seedBooks());
     }
   }
 
@@ -208,6 +222,19 @@ async function saveArticles(articles) {
   await writeJson(ARTICLES_FILE, articles);
 }
 
+async function loadBooks() {
+  const books = await readJson(BOOKS_FILE, []);
+  return books.sort((a, b) => {
+    const byOrder = Number(a.order || 0) - Number(b.order || 0);
+    const byDate = String(b.publicationDate || "").localeCompare(String(a.publicationDate || ""));
+    return byOrder || byDate || String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
+  });
+}
+
+async function saveBooks(books) {
+  await writeJson(BOOKS_FILE, books);
+}
+
 function escapeHtml(value = "") {
   return String(value)
     .replace(/&/g, "&amp;")
@@ -235,12 +262,77 @@ function hasArticleLanguage(article, lang) {
   return Boolean(pickStrict(article.title, lang) && pickStrict(article.body, lang));
 }
 
+function hasBookLanguage(book, lang) {
+  return Boolean(pickStrict(book.title, lang));
+}
+
+function formatInline(value = "") {
+  return escapeHtml(value)
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\+\+([^+\n]+)\+\+/g, "<u>$1</u>");
+}
+
 function textToHtml(value) {
   return escapeHtml(value)
     .split(/\n{2,}/)
     .filter(Boolean)
     .map((paragraph) => `<p>${paragraph.replace(/\n/g, "<br>")}</p>`)
     .join("");
+}
+
+function richTextToHtml(value = "") {
+  const lines = String(value || "").replace(/\r\n?/g, "\n").split("\n");
+  const blocks = [];
+  let index = 0;
+
+  const readUntilBlank = (transformLine) => {
+    const group = [];
+    while (index < lines.length && lines[index].trim()) {
+      group.push(transformLine(lines[index]));
+      index += 1;
+    }
+    return group;
+  };
+
+  while (index < lines.length) {
+    const line = lines[index];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      index += 1;
+      continue;
+    }
+
+    if (/^>\s?/.test(trimmed)) {
+      const quoteLines = readUntilBlank((item) => item.trim().replace(/^>\s?/, ""));
+      blocks.push(`<blockquote><p>${quoteLines.map(formatInline).join("<br>")}</p></blockquote>`);
+      continue;
+    }
+
+    if (/^[-*]\s+/.test(trimmed)) {
+      const items = [];
+      while (index < lines.length && /^[-*]\s+/.test(lines[index].trim())) {
+        items.push(lines[index].trim().replace(/^[-*]\s+/, ""));
+        index += 1;
+      }
+      blocks.push(`<ul>${items.map((item) => `<li>${formatInline(item)}</li>`).join("")}</ul>`);
+      continue;
+    }
+
+    const paragraphLines = [];
+    while (
+      index < lines.length &&
+      lines[index].trim() &&
+      !/^>\s?/.test(lines[index].trim()) &&
+      !/^[-*]\s+/.test(lines[index].trim())
+    ) {
+      paragraphLines.push(lines[index]);
+      index += 1;
+    }
+    blocks.push(`<p>${paragraphLines.map(formatInline).join("<br>")}</p>`);
+  }
+
+  return blocks.join("");
 }
 
 function normalizeQuery(value = "") {
@@ -269,6 +361,31 @@ function searchArticles(articles, query, lang = "dv") {
     const haystack = articleHaystack(article, lang);
     return terms.every((term) => haystack.includes(term));
   });
+}
+
+function tagKey(tag) {
+  return normalizeQuery(tag);
+}
+
+function getPublishedTags(articles) {
+  const tags = new Map();
+
+  for (const article of articles) {
+    for (const tag of article.tags || []) {
+      const clean = String(tag || "").trim();
+      if (!clean) continue;
+      const key = tagKey(clean);
+      if (!tags.has(key)) tags.set(key, clean);
+    }
+  }
+
+  return Array.from(tags.values()).sort((a, b) => a.localeCompare(b));
+}
+
+function filterArticlesByTag(articles, selectedTag) {
+  const selected = tagKey(selectedTag);
+  if (!selected) return articles;
+  return articles.filter((article) => (article.tags || []).some((tag) => tagKey(tag) === selected));
 }
 
 function langPrefix(lang) {
@@ -567,7 +684,13 @@ async function serveStatic(req, res, pathname) {
         ? "text/javascript; charset=utf-8"
         : ext === ".svg"
           ? "image/svg+xml; charset=utf-8"
-          : "application/octet-stream";
+          : ext === ".png"
+            ? "image/png"
+            : ext === ".jpg" || ext === ".jpeg"
+              ? "image/jpeg"
+              : ext === ".webp"
+                ? "image/webp"
+                : "application/octet-stream";
 
   const content = await fsp.readFile(filePath);
   send(res, 200, content, type, { "Cache-Control": "public, max-age=3600" });
@@ -667,15 +790,16 @@ function parsePage(value) {
   return Number.isFinite(page) && page > 0 ? page : 1;
 }
 
-function paginationHref(lang, query, page) {
+function homeHref({ lang, query = "", tag = "", page = 1 }) {
   const params = new URLSearchParams();
   if (query) params.set("q", query);
+  if (tag) params.set("tag", tag);
   if (page > 1) params.set("page", String(page));
   const queryString = params.toString();
   return `${publicHref("/", lang)}${queryString ? `?${queryString}` : ""}`;
 }
 
-function renderPagination({ lang, query, currentPage, totalPages }) {
+function renderPagination({ lang, query, selectedTag, currentPage, totalPages }) {
   if (totalPages <= 1) return "";
 
   const labels =
@@ -688,16 +812,16 @@ function renderPagination({ lang, query, currentPage, totalPages }) {
     const isCurrent = page === currentPage;
     return isCurrent
       ? `<span class="pagination-number is-current" aria-current="page">${page}</span>`
-      : `<a class="pagination-number" href="${escapeAttr(paginationHref(lang, query, page))}">${page}</a>`;
+      : `<a class="pagination-number" href="${escapeAttr(homeHref({ lang, query, tag: selectedTag, page }))}">${page}</a>`;
   }).join("");
 
   const previous =
     currentPage > 1
-      ? `<a class="pagination-link" href="${escapeAttr(paginationHref(lang, query, currentPage - 1))}">${escapeHtml(labels.previous)}</a>`
+      ? `<a class="pagination-link" href="${escapeAttr(homeHref({ lang, query, tag: selectedTag, page: currentPage - 1 }))}">${escapeHtml(labels.previous)}</a>`
       : `<span class="pagination-link is-disabled" aria-disabled="true">${escapeHtml(labels.previous)}</span>`;
   const next =
     currentPage < totalPages
-      ? `<a class="pagination-link" href="${escapeAttr(paginationHref(lang, query, currentPage + 1))}">${escapeHtml(labels.next)}</a>`
+      ? `<a class="pagination-link" href="${escapeAttr(homeHref({ lang, query, tag: selectedTag, page: currentPage + 1 }))}">${escapeHtml(labels.next)}</a>`
       : `<span class="pagination-link is-disabled" aria-disabled="true">${escapeHtml(labels.next)}</span>`;
 
   return `<nav class="pagination" aria-label="${escapeAttr(labels.pagination)}">
@@ -707,13 +831,36 @@ function renderPagination({ lang, query, currentPage, totalPages }) {
   </nav>`;
 }
 
-function renderHome({ lang, articles, query, page, currentUrl }) {
+function renderTagFilters({ lang, tags, selectedTag, query }) {
+  if (!tags.length) return "";
+
+  const labels = lang === "dv" ? { label: "ޓެގްތައް", all: "ހުރިހާ" } : { label: "Tags", all: "All" };
+  const selected = tagKey(selectedTag);
+  const allActive = !selected;
+  const all = allActive
+    ? `<span class="tag-filter is-active" aria-current="true">${escapeHtml(labels.all)}</span>`
+    : `<a class="tag-filter" href="${escapeAttr(homeHref({ lang, query }))}">${escapeHtml(labels.all)}</a>`;
+  const links = tags
+    .map((tag) => {
+      const active = tagKey(tag) === selected;
+      return active
+        ? `<span class="tag-filter is-active" aria-current="true">${escapeHtml(tag)}</span>`
+        : `<a class="tag-filter" href="${escapeAttr(homeHref({ lang, query, tag }))}">${escapeHtml(tag)}</a>`;
+    })
+    .join("");
+
+  return `<nav class="tag-filter-bar" aria-label="${escapeAttr(labels.label)}">${all}${links}</nav>`;
+}
+
+function renderHome({ lang, articles, query, selectedTag, page, currentUrl }) {
   const t = TEXT[lang];
   const published = articles.filter(
     (article) => article.status === "published" && hasArticleLanguage(article, lang)
   );
-  const filtered = searchArticles(published, query, lang);
-  const featured = !query
+  const tags = getPublishedTags(published);
+  const tagged = filterArticlesByTag(published, selectedTag);
+  const filtered = searchArticles(tagged, query, lang);
+  const featured = !query && !selectedTag
     ? published.find((article) => article.featured) || published[0]
     : null;
   const list = featured
@@ -744,8 +891,9 @@ function renderHome({ lang, articles, query, page, currentUrl }) {
       </div>
       <div class="section-heading">
         <p class="eyebrow">${escapeHtml(query ? t.searchResults : t.published)}</p>
-        <h2>${escapeHtml(query ? `"${query}"` : t.articles)}</h2>
+        <h2>${escapeHtml(query ? `"${query}"` : selectedTag || t.articles)}</h2>
       </div>
+      ${renderTagFilters({ lang, tags, selectedTag, query })}
       <div class="article-list">
         ${
           paginatedList.length
@@ -753,13 +901,13 @@ function renderHome({ lang, articles, query, page, currentUrl }) {
             : `<p class="empty-state">${escapeHtml(t.noResults)}</p>`
         }
       </div>
-      ${renderPagination({ lang, query, currentPage, totalPages })}
+      ${renderPagination({ lang, query, selectedTag, currentPage, totalPages })}
     </section>
   </main>`;
 
   return renderLayout({
     lang,
-    title: query ? `${t.searchResults}: ${query}` : t.articles,
+    title: query ? `${t.searchResults}: ${query}` : selectedTag ? `${selectedTag} | ${t.articles}` : t.articles,
     description: t.intro,
     body,
     currentUrl
@@ -778,7 +926,7 @@ function renderArticlePage({ lang, article, currentUrl }) {
       ${excerpt ? `<p class="article-deck">${escapeHtml(excerpt)}</p>` : ""}
       ${renderArticleImage(article, lang, "article-hero-image")}
       <div class="article-body">
-        ${textToHtml(pickStrict(article.body, lang))}
+        ${richTextToHtml(pickStrict(article.body, lang))}
       </div>
     </article>
   </main>`;
@@ -800,7 +948,86 @@ const PROFILE_BODY_DV = `ދިވެހިރާއްޖޭގެ ހަތަރުވަނަ ޕް�
 
 ޙުސައިން ޝަމީމު ފުރަތަމަ ޑިގްރީ ޙާޞިލުކުރައްވާފައިވަނީ، މިޞްރުގެ އަލްއަޒްހަރު ޔުނިވަރސިޓީން، ޝަރީޢަތާއި ޤާނޫނުގެ ދާއިރާއިންނެވެ. އޭގެ ފަހުން، އިނގިރޭސި ވިލާތުގެ ސަރުކާރުން ދެއްވާ ޝިވްނިންގ ސްކޮލަރޝިޕުގައި، 2012 ވަނަ އަހަރު، އިނގިރޭސި ވިލާތުގެ ސަސެކްސް ޔުނިވަރސިޓީން، ކްރިމިނަލް ލޯ އެންޑް ކްރިމިނަލް ޖަސްޓިސްގެ ދާއިރާއިން މާސްޓާރސް ޑިގްރީ ޙާޞިލުކުރައްވާފައިވެއެވެ.`;
 
-function renderProfilePage({ lang, currentUrl }) {
+function profileDetails(lang) {
+  return lang === "dv"
+    ? {
+        bioTitle: "ތައާރަފް",
+        detailTitle: "ޚިދުމަތާއި ލިޔުން",
+        cards: [
+          { title: "ޕްރޮސިކިއުޓަރ ޖެނެރަލް", text: "ދިވެހިރާއްޖޭގެ ހަތަރުވަނަ ޕްރޮސިކިއުޓަރ ޖެނެރަލް." },
+          { title: "ޤާނޫނީ ވަކީލު", text: "ޤާނޫނީ ދާއިރާއިން ދިގު ތަޖުރިބާއެއް ހޯދައިފައިވާ ވަކީލެއް." },
+          { title: "ލިޔުން", text: "ޤާނޫނާއި ޢަދުލުއިންސާފާއި އާންމު ކަންތައްތަކާބެހޭ ލިޔުންތައް." }
+        ],
+        booksEyebrow: "ފޮތްތައް",
+        booksTitle: "ނެރޭނެ ފޮތްތައް",
+        bookLink: "އިތުރަށް",
+        bookFallback: "ކުރިއަށް"
+      }
+    : {
+        bioTitle: "Profile",
+        detailTitle: "Work and Writing",
+        cards: [
+          { title: "Prosecutor General", text: "The fourth Prosecutor General of the Maldives." },
+          { title: "Legal Practitioner", text: "A lawyer with long experience across public legal institutions and private practice." },
+          { title: "Writing", text: "Articles on law, justice, governance, and public-interest questions." }
+        ],
+        booksEyebrow: "Books",
+        booksTitle: "Forthcoming Books",
+        bookLink: "More",
+        bookFallback: "Forthcoming"
+      };
+}
+
+function bookAlt(book, lang) {
+  return pickStrict(book.cover?.alt, lang) || pickStrict(book.title, lang);
+}
+
+function renderBookCover(book, lang) {
+  if (book.cover?.src) {
+    return `<figure class="book-cover">
+      <img src="${escapeAttr(book.cover.src)}" alt="${escapeAttr(bookAlt(book, lang))}" loading="lazy">
+    </figure>`;
+  }
+
+  return `<div class="book-cover book-cover-placeholder" aria-hidden="true">
+    <span>${escapeHtml(pickStrict(book.title, lang) || "Book")}</span>
+  </div>`;
+}
+
+function renderBookCard(book, lang, details) {
+  const title = pickStrict(book.title, lang);
+  const subtitle = pickStrict(book.subtitle, lang);
+  const description = pickStrict(book.description, lang);
+  const label = book.publicationDate || details.bookFallback;
+
+  return `<article class="book-card">
+    ${renderBookCover(book, lang)}
+    <div class="book-card-copy">
+      <p class="book-meta">${escapeHtml(label)}</p>
+      <h3>${escapeHtml(title)}</h3>
+      ${subtitle ? `<p class="book-subtitle">${escapeHtml(subtitle)}</p>` : ""}
+      ${description ? `<div class="book-description">${richTextToHtml(description)}</div>` : ""}
+      ${book.link ? `<a class="text-link" href="${escapeAttr(book.link)}" rel="noreferrer">${escapeHtml(details.bookLink)}</a>` : ""}
+    </div>
+  </article>`;
+}
+
+function renderProfileBooks(books, lang, details) {
+  const publishedBooks = books.filter((book) => book.status === "published" && hasBookLanguage(book, lang));
+  if (!publishedBooks.length) return "";
+
+  return `<section class="profile-section profile-books">
+    <div class="section-heading">
+      <p class="eyebrow">${escapeHtml(details.booksEyebrow)}</p>
+      <h2>${escapeHtml(details.booksTitle)}</h2>
+    </div>
+    <div class="book-grid">
+      ${publishedBooks.map((book) => renderBookCard(book, lang, details)).join("")}
+    </div>
+  </section>`;
+}
+
+function renderProfilePage({ lang, books = [], currentUrl }) {
   const content =
     lang === "dv"
       ? {
@@ -817,16 +1044,40 @@ function renderProfilePage({ lang, currentUrl }) {
           bodyText: "This website gathers articles and commentary on legal, social, and public-interest questions affecting the Maldives.\n\nThe aim is to make complex legal and governance issues easier to follow, while keeping the writing grounded in practical public debate.",
           imageAlt: "Hussain Shameem"
         };
+  const details = profileDetails(lang);
 
   const body = `<main class="profile-shell">
     <section class="page-shell profile-grid">
-      <div class="profile-main">
+      <div class="profile-main profile-hero-card">
         <img class="profile-photo" src="/assets/profile.png" alt="${escapeAttr(content.imageAlt)}">
         <h1 class="profile-heading">${content.titleLines.map((line, index) => `<span class="${index === 0 ? "profile-name-line" : "profile-role-line"}">${escapeHtml(line)}</span>`).join("")}</h1>
+      </div>
+      <section class="profile-section">
+        <div class="section-heading">
+          <p class="eyebrow">${escapeHtml(details.detailTitle)}</p>
+          <h2>${escapeHtml(details.bioTitle)}</h2>
+        </div>
+        <div class="profile-detail-grid">
+          ${details.cards
+            .map(
+              (detail) => `<article class="profile-detail-card">
+                <h3>${escapeHtml(detail.title)}</h3>
+                <p>${escapeHtml(detail.text)}</p>
+              </article>`
+            )
+            .join("")}
+        </div>
+      </section>
+      <section class="profile-section profile-bio">
+        <div class="section-heading">
+          <p class="eyebrow">${escapeHtml(details.bioTitle)}</p>
+          <h2>${escapeHtml(content.titleLines[0])}</h2>
+        </div>
         <div class="article-body">
           ${textToHtml(content.bodyText)}
         </div>
-      </div>
+      </section>
+      ${renderProfileBooks(books, lang, details)}
     </section>
   </main>`;
 
@@ -853,6 +1104,7 @@ function renderAdminLayout({ title, body, session }) {
   <title>${escapeHtml(title)} | Admin</title>
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css?v=${ASSET_VERSION}">
+  <script defer src="/app.js?v=${ASSET_VERSION}"></script>
 </head>
 <body class="admin-body">
   <header class="admin-header">
@@ -860,6 +1112,7 @@ function renderAdminLayout({ title, body, session }) {
       <span>Admin</span>
     </a>
     <nav class="site-nav" aria-label="Admin">
+      ${session ? `<a href="/admin">Articles</a><a href="/admin/books">Books</a>` : ""}
       <a href="/">Public site</a>
       ${
         session
@@ -964,6 +1217,15 @@ function renderAdminDashboard(articles, session) {
   return renderAdminLayout({ title: "Articles", body, session });
 }
 
+function renderFormatToolbar(targetName) {
+  return `<div class="format-toolbar" data-format-toolbar data-target="${escapeAttr(targetName)}" aria-label="Text formatting">
+    <button type="button" data-format="bold" title="Bold"><strong>B</strong></button>
+    <button type="button" data-format="underline" title="Underline"><u>U</u></button>
+    <button type="button" data-format="quote" title="Quote">Quote</button>
+    <button type="button" data-format="bullet" title="Bullet list">List</button>
+  </div>`;
+}
+
 function renderArticleForm({ article, session, error = "" }) {
   const isNew = !article;
   const value = (field, lang) => escapeAttr(article?.[field]?.[lang] || "");
@@ -1027,6 +1289,7 @@ function renderArticleForm({ article, session, error = "" }) {
             </label>
             <label>
               <span>Body / ލިޔުން</span>
+              ${renderFormatToolbar("body_dv")}
               <textarea name="body_dv" dir="rtl" rows="14" required>${escapeHtml(article?.body?.dv || "")}</textarea>
             </label>
           </fieldset>
@@ -1043,6 +1306,7 @@ function renderArticleForm({ article, session, error = "" }) {
             </label>
             <label>
               <span>Body</span>
+              ${renderFormatToolbar("body_en")}
               <textarea name="body_en" rows="14">${escapeHtml(article?.body?.en || "")}</textarea>
             </label>
           </fieldset>
@@ -1084,6 +1348,188 @@ function renderArticleForm({ article, session, error = "" }) {
   return renderAdminLayout({ title: isNew ? "New article" : "Edit article", body, session });
 }
 
+function renderBookLanguageBadges(book) {
+  const badges = [
+    hasBookLanguage(book, "en") ? "en" : "",
+    hasBookLanguage(book, "dv") ? "dh" : ""
+  ].filter(Boolean);
+
+  if (!badges.length) return "";
+  return `<div class="language-badges">${badges
+    .map((badge) => `<span class="language-badge">${escapeHtml(badge)}</span>`)
+    .join("")}</div>`;
+}
+
+function renderAdminBooksDashboard(books, session) {
+  const rows = books
+    .map(
+      (book) => `<tr>
+        <td>
+          <strong>${escapeHtml(pick(book.title, "dv") || "Untitled book")}</strong>
+          <span class="article-slug">${escapeHtml(book.slug)}</span>
+          ${renderBookLanguageBadges(book)}
+        </td>
+        <td>${escapeHtml(book.publicationDate || "Forthcoming")}</td>
+        <td>${escapeHtml(statusLabel(book))}</td>
+        <td class="table-actions">
+          <a class="small-button" href="/admin/books/${encodeURIComponent(book.id)}/edit">Edit</a>
+          <form action="/admin/books/${encodeURIComponent(book.id)}/delete" method="post">
+            <input type="hidden" name="csrf" value="${escapeAttr(session.csrf)}">
+            <button class="danger-button" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>`
+    )
+    .join("");
+
+  const body = `<main class="admin-shell">
+    <div class="admin-title-row">
+      <div>
+        <p class="eyebrow">Profile</p>
+        <h1>Books</h1>
+      </div>
+      <a class="primary-button" href="/admin/books/new">New book</a>
+    </div>
+    <section class="admin-panel">
+      <table class="admin-table">
+        <thead>
+          <tr>
+            <th>Book</th>
+            <th>Publication</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>${rows || `<tr><td colspan="4">No books yet.</td></tr>`}</tbody>
+      </table>
+    </section>
+  </main>`;
+
+  return renderAdminLayout({ title: "Books", body, session });
+}
+
+function renderBookForm({ book, session, error = "" }) {
+  const isNew = !book;
+  const value = (field, lang) => escapeAttr(book?.[field]?.[lang] || "");
+  const scalar = (field, fallback = "") => escapeAttr(book?.[field] ?? fallback);
+  const currentCover = book?.cover?.src
+    ? `<div class="current-image">
+        <img src="${escapeAttr(book.cover.src)}" alt="">
+        <label class="checkbox-row">
+          <input name="remove_cover" type="checkbox">
+          <span>Remove current cover</span>
+        </label>
+      </div>`
+    : "";
+
+  const body = `<main class="admin-shell">
+    <div class="admin-title-row">
+      <div>
+        <p class="eyebrow">${isNew ? "New" : "Edit"}</p>
+        <h1>${isNew ? "New book" : "Edit book"}</h1>
+      </div>
+      <a class="small-button" href="/admin/books">Back</a>
+    </div>
+    <section class="admin-panel">
+      ${error ? `<p class="form-error">${escapeHtml(error)}</p>` : ""}
+      <form class="article-form" action="/admin/books/save" method="post" enctype="multipart/form-data">
+        <input type="hidden" name="csrf" value="${escapeAttr(session.csrf)}">
+        <input type="hidden" name="id" value="${scalar("id")}">
+
+        <div class="form-grid">
+          <label>
+            <span>Slug</span>
+            <input name="slug" value="${scalar("slug")}" placeholder="auto-generated-if-empty">
+          </label>
+          <label>
+            <span>Status</span>
+            <select name="status">
+              <option value="draft"${book?.status !== "published" ? " selected" : ""}>Draft</option>
+              <option value="published"${book?.status === "published" ? " selected" : ""}>Published</option>
+            </select>
+          </label>
+          <label>
+            <span>Publication note</span>
+            <input name="publication_date" value="${scalar("publicationDate")}" placeholder="Forthcoming / 2026">
+          </label>
+          <label>
+            <span>Display order</span>
+            <input name="order" type="number" step="1" value="${scalar("order", 0)}">
+          </label>
+        </div>
+
+        <label>
+          <span>External link</span>
+          <input name="link" type="url" value="${scalar("link")}" placeholder="https://...">
+        </label>
+
+        <div class="language-columns">
+          <fieldset>
+            <legend>Dhivehi book content</legend>
+            <label>
+              <span>Title</span>
+              <input name="title_dv" dir="rtl" value="${value("title", "dv")}" required>
+            </label>
+            <label>
+              <span>Subtitle</span>
+              <input name="subtitle_dv" dir="rtl" value="${value("subtitle", "dv")}">
+            </label>
+            <label>
+              <span>Description</span>
+              ${renderFormatToolbar("description_dv")}
+              <textarea name="description_dv" dir="rtl" rows="8">${escapeHtml(book?.description?.dv || "")}</textarea>
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>English book content</legend>
+            <label>
+              <span>Title</span>
+              <input name="title_en" value="${value("title", "en")}">
+            </label>
+            <label>
+              <span>Subtitle</span>
+              <input name="subtitle_en" value="${value("subtitle", "en")}">
+            </label>
+            <label>
+              <span>Description</span>
+              ${renderFormatToolbar("description_en")}
+              <textarea name="description_en" rows="8">${escapeHtml(book?.description?.en || "")}</textarea>
+            </label>
+          </fieldset>
+        </div>
+
+        <fieldset class="image-upload-field">
+          <legend>Book cover</legend>
+          ${currentCover}
+          <label>
+            <span>Upload cover</span>
+            <input name="cover" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
+          </label>
+          <p class="field-help">JPG or PNG only. Maximum file size: 2 MB.</p>
+          <div class="form-grid">
+            <label>
+              <span>Dhivehi alt text</span>
+              <input name="cover_alt_dv" dir="rtl" value="${escapeAttr(book?.cover?.alt?.dv || "")}">
+            </label>
+            <label>
+              <span>English alt text</span>
+              <input name="cover_alt_en" value="${escapeAttr(book?.cover?.alt?.en || "")}">
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="form-actions">
+          <button class="primary-button" type="submit">Save book</button>
+          <a class="small-button" href="/admin/books">Cancel</a>
+        </div>
+      </form>
+    </section>
+  </main>`;
+
+  return renderAdminLayout({ title: isNew ? "New book" : "Edit book", body, session });
+}
+
 function validateCsrf(form, session) {
   return session && form.get("csrf") === session.csrf;
 }
@@ -1106,24 +1552,24 @@ function hasJpegSignature(buffer) {
   return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
 }
 
-function validateArticleImage(file) {
+function validateArticleImage(file, label = "Article image") {
   if (!file || !file.filename || file.buffer.length === 0) return null;
 
   const extension = path.extname(file.filename).toLowerCase();
   const allowedExtensions = ALLOWED_IMAGE_TYPES.get(file.contentType);
 
   if (!allowedExtensions || !allowedExtensions.includes(extension)) {
-    throw Object.assign(new Error("Article image must be a JPG or PNG file."), { statusCode: 400 });
+    throw Object.assign(new Error(`${label} must be a JPG or PNG file.`), { statusCode: 400 });
   }
 
   if (file.buffer.length > MAX_IMAGE_SIZE) {
-    throw Object.assign(new Error("Article image must be 2 MB or smaller."), { statusCode: 400 });
+    throw Object.assign(new Error(`${label} must be 2 MB or smaller.`), { statusCode: 400 });
   }
 
   const validSignature =
     file.contentType === "image/png" ? hasPngSignature(file.buffer) : hasJpegSignature(file.buffer);
   if (!validSignature) {
-    throw Object.assign(new Error("Article image content does not match the selected file type."), { statusCode: 400 });
+    throw Object.assign(new Error(`${label} content does not match the selected file type.`), { statusCode: 400 });
   }
 
   return extension === ".jpeg" ? ".jpg" : extension;
@@ -1135,6 +1581,27 @@ async function storeArticleImage(file) {
 
   await fsp.mkdir(UPLOADS_DIR, { recursive: true });
   const filename = `${Date.now()}-${crypto.randomBytes(8).toString("hex")}${extension}`;
+  await fsp.writeFile(path.join(UPLOADS_DIR, filename), file.buffer);
+
+  return {
+    src: `/uploads/${filename}`,
+    filename: file.filename,
+    mime: file.contentType,
+    size: file.buffer.length,
+    uploadedAt: new Date().toISOString(),
+    alt: {
+      dv: "",
+      en: ""
+    }
+  };
+}
+
+async function storeBookCover(file) {
+  const extension = validateArticleImage(file, "Book cover");
+  if (!extension) return null;
+
+  await fsp.mkdir(UPLOADS_DIR, { recursive: true });
+  const filename = `book-${Date.now()}-${crypto.randomBytes(8).toString("hex")}${extension}`;
   await fsp.writeFile(path.join(UPLOADS_DIR, filename), file.buffer);
 
   return {
@@ -1227,6 +1694,66 @@ async function makeArticleFromForm(form, articles) {
   };
 }
 
+async function makeBookFromForm(form, books) {
+  const now = new Date().toISOString();
+  const id = form.get("id") || crypto.randomUUID();
+  const existing = books.find((book) => book.id === id);
+  const titleDv = String(form.get("title_dv") || "").trim();
+
+  if (!titleDv) {
+    throw Object.assign(new Error("Dhivehi book title is required."), { statusCode: 400 });
+  }
+
+  const requestedSlug = String(form.get("slug") || "").trim();
+  const titleEn = String(form.get("title_en") || "").trim();
+  const slugBase = requestedSlug || titleEn || titleDv || id;
+  let cover = existing?.cover || null;
+  const uploadedCover = await storeBookCover(form.file("cover"));
+
+  if (form.get("remove_cover") === "on" || uploadedCover) {
+    await removeStoredImage(cover);
+    cover = null;
+  }
+
+  if (uploadedCover) {
+    cover = uploadedCover;
+  }
+
+  if (cover) {
+    cover = {
+      ...cover,
+      alt: {
+        dv: String(form.get("cover_alt_dv") || "").trim(),
+        en: String(form.get("cover_alt_en") || "").trim()
+      }
+    };
+  }
+
+  return {
+    id,
+    slug: uniqueSlug(slugBase, books, id),
+    status: form.get("status") === "published" ? "published" : "draft",
+    publicationDate: String(form.get("publication_date") || "").trim(),
+    order: Number.parseInt(String(form.get("order") || "0"), 10) || 0,
+    link: String(form.get("link") || "").trim(),
+    title: {
+      dv: titleDv,
+      en: titleEn
+    },
+    subtitle: {
+      dv: String(form.get("subtitle_dv") || "").trim(),
+      en: String(form.get("subtitle_en") || "").trim()
+    },
+    description: {
+      dv: String(form.get("description_dv") || "").trim(),
+      en: String(form.get("description_en") || "").trim()
+    },
+    cover,
+    createdAt: existing?.createdAt || now,
+    updatedAt: now
+  };
+}
+
 async function handleAdmin(req, res, url) {
   const session = isAdmin(req);
 
@@ -1256,6 +1783,59 @@ async function handleAdmin(req, res, url) {
   if (req.method === "GET" && url.pathname === "/admin") {
     const articles = await loadArticles();
     return send(res, 200, renderAdminDashboard(articles, session));
+  }
+
+  if (req.method === "GET" && url.pathname === "/admin/books") {
+    const books = await loadBooks();
+    return send(res, 200, renderAdminBooksDashboard(books, session));
+  }
+
+  if (req.method === "GET" && url.pathname === "/admin/books/new") {
+    return send(res, 200, renderBookForm({ session }));
+  }
+
+  const bookEditMatch = url.pathname.match(/^\/admin\/books\/([^/]+)\/edit$/);
+  if (req.method === "GET" && bookEditMatch) {
+    const books = await loadBooks();
+    const book = books.find((item) => item.id === decodeURIComponent(bookEditMatch[1]));
+    if (!book) return notFound(res, "en");
+    return send(res, 200, renderBookForm({ book, session }));
+  }
+
+  if (req.method === "POST" && url.pathname === "/admin/books/save") {
+    const form = await readForm(req);
+    if (!validateCsrf(form, session)) return send(res, 403, "Invalid session token.", "text/plain; charset=utf-8");
+
+    const books = await loadBooks();
+    let book;
+    try {
+      book = await makeBookFromForm(form, books);
+    } catch (error) {
+      if (error.statusCode === 400) {
+        return send(res, 400, renderBookForm({ book: null, session, error: error.message }));
+      }
+      throw error;
+    }
+
+    const existingIndex = books.findIndex((item) => item.id === book.id);
+    if (existingIndex === -1) books.push(book);
+    else books[existingIndex] = book;
+
+    await saveBooks(books);
+    return redirect(res, "/admin/books");
+  }
+
+  const bookDeleteMatch = url.pathname.match(/^\/admin\/books\/([^/]+)\/delete$/);
+  if (req.method === "POST" && bookDeleteMatch) {
+    const form = await readForm(req);
+    if (!validateCsrf(form, session)) return send(res, 403, "Invalid session token.", "text/plain; charset=utf-8");
+
+    const id = decodeURIComponent(bookDeleteMatch[1]);
+    const books = await loadBooks();
+    const book = books.find((item) => item.id === id);
+    await removeStoredImage(book?.cover);
+    await saveBooks(books.filter((item) => item.id !== id));
+    return redirect(res, "/admin/books");
   }
 
   if (req.method === "GET" && url.pathname === "/admin/articles/new") {
@@ -1315,6 +1895,7 @@ async function handlePublic(req, res, url) {
   const pathname = isEnglish ? url.pathname.replace(/^\/en/, "") || "/" : url.pathname;
   const normalizedPath = pathname.replace(/\/+$/, "") || "/";
   const articles = await loadArticles();
+  const books = await loadBooks();
 
   if (req.method !== "GET") {
     return send(res, 405, "Method not allowed.", "text/plain; charset=utf-8", { Allow: "GET" });
@@ -1322,6 +1903,7 @@ async function handlePublic(req, res, url) {
 
   if (normalizedPath === "/") {
     const query = String(url.searchParams.get("q") || "").trim();
+    const selectedTag = String(url.searchParams.get("tag") || "").trim();
     const page = url.searchParams.get("page");
     return send(
       res,
@@ -1330,6 +1912,7 @@ async function handlePublic(req, res, url) {
         lang,
         articles,
         query,
+        selectedTag,
         page,
         currentUrl: `${url.pathname}${url.search}`
       })
@@ -1342,6 +1925,7 @@ async function handlePublic(req, res, url) {
       200,
       renderProfilePage({
         lang,
+        books,
         currentUrl: `${url.pathname}${url.search}`
       })
     );
@@ -1377,7 +1961,11 @@ async function handleRequest(req, res) {
       return await serveUpload(req, res, pathname);
     }
 
-    if (pathname.startsWith("/assets/") || pathname === "/styles.css" || pathname === "/app.js") {
+    if (
+      pathname.startsWith("/assets/") ||
+      pathname === "/styles.css" ||
+      pathname === "/app.js"
+    ) {
       return await serveStatic(req, res, pathname);
     }
 
@@ -1412,7 +2000,9 @@ module.exports = {
   handleRequest,
   ensureData,
   seedArticles,
+  seedBooks,
   searchArticles,
+  richTextToHtml,
   slugify,
   uniqueSlug
 };

@@ -261,6 +261,38 @@ h3 {
   margin-bottom: 1rem;
 }
 
+.tag-filter-bar {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  margin: -0.15rem 0 1rem;
+}
+
+.tag-filter {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0.25rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 0.88rem;
+  font-weight: 800;
+}
+
+.tag-filter:hover {
+  border-color: color-mix(in srgb, var(--accent), var(--line) 42%);
+  color: var(--accent);
+}
+
+.tag-filter.is-active {
+  border-color: var(--deep);
+  background: var(--deep);
+  color: white;
+}
+
 .article-list {
   display: grid;
   gap: 0.75rem;
@@ -433,6 +465,44 @@ html[lang="dv"] .article-page h1 {
   margin: 0 0 1.2rem;
 }
 
+.article-body strong,
+.book-description strong {
+  font-weight: 900;
+}
+
+.article-body u,
+.book-description u {
+  text-decoration-color: color-mix(in srgb, var(--accent), currentColor 25%);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.18em;
+}
+
+.article-body blockquote,
+.book-description blockquote {
+  margin: 1.5rem 0;
+  padding: 0.2rem 1rem;
+  border-inline-start: 4px solid var(--accent);
+  color: color-mix(in srgb, var(--ink), var(--muted) 20%);
+}
+
+.article-body blockquote p:last-child,
+.article-body li:last-child,
+.book-description blockquote p:last-child,
+.book-description li:last-child {
+  margin-bottom: 0;
+}
+
+.article-body ul,
+.book-description ul {
+  margin: 0 0 1.2rem;
+  padding-inline-start: 1.35rem;
+}
+
+.article-body li,
+.book-description li {
+  margin-bottom: 0.4rem;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -572,6 +642,32 @@ textarea {
   resize: vertical;
 }
 
+.format-toolbar {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.35rem;
+}
+
+.format-toolbar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0.22rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--panel), var(--paper) 30%);
+  color: var(--deep);
+  font-size: 0.8rem;
+  font-weight: 900;
+}
+
+.format-toolbar button:hover {
+  border-color: color-mix(in srgb, var(--accent), var(--line) 45%);
+  color: var(--accent);
+}
+
 fieldset {
   min-width: 0;
   margin: 0;
@@ -701,11 +797,17 @@ fieldset {
 .profile-grid {
   width: min(860px, calc(100% - 2rem));
   padding-block: clamp(2.8rem, 8vw, 5rem);
+  display: grid;
+  gap: clamp(1.4rem, 4vw, 2.2rem);
 }
 
 .profile-main {
   display: grid;
   justify-items: center;
+}
+
+.profile-hero-card {
+  padding-bottom: 0.4rem;
 }
 
 .profile-main h1 {
@@ -745,6 +847,120 @@ html[lang="dv"] .profile-heading {
   margin-top: 1.5rem;
 }
 
+.profile-section {
+  display: grid;
+  gap: 1rem;
+}
+
+.profile-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.profile-detail-card,
+.book-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.profile-detail-card {
+  padding: 1rem;
+}
+
+.profile-detail-card h3 {
+  font-size: 1rem;
+}
+
+.profile-detail-card p {
+  margin: 0.55rem 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.profile-bio {
+  padding-top: 0.4rem;
+}
+
+.profile-bio .article-body {
+  margin-top: 0;
+}
+
+.book-grid {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.book-card {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) minmax(0, 1fr);
+  gap: 1rem;
+  padding: 1rem;
+}
+
+.book-cover {
+  display: grid;
+  place-items: center;
+  align-self: start;
+  margin: 0;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--deep), white 88%);
+}
+
+.book-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.book-cover-placeholder {
+  padding: 0.9rem;
+  color: var(--deep);
+  text-align: center;
+  font-weight: 900;
+  line-height: 1.35;
+}
+
+.book-card-copy {
+  display: grid;
+  align-content: start;
+  gap: 0.4rem;
+}
+
+.book-meta {
+  margin: 0;
+  color: var(--gold);
+  font-size: 0.82rem;
+  font-weight: 900;
+}
+
+.book-card h3 {
+  font-size: clamp(1.2rem, 3vw, 1.55rem);
+}
+
+.book-subtitle {
+  margin: 0;
+  color: var(--muted);
+  font-weight: 800;
+}
+
+.book-description {
+  color: var(--muted);
+  font-size: 0.98rem;
+}
+
+.book-description p,
+.book-description ul,
+.book-description blockquote {
+  margin-bottom: 0.75rem;
+}
+
+
 @media (max-width: 760px) {
   .site-header,
   .admin-header,
@@ -761,7 +977,8 @@ html[lang="dv"] .profile-heading {
   .intro-grid,
   .form-grid,
   .language-columns,
-  .current-image {
+  .current-image,
+  .profile-detail-grid {
     grid-template-columns: 1fr;
   }
 
@@ -775,6 +992,10 @@ html[lang="dv"] .profile-heading {
   .featured-image {
     justify-self: stretch;
     width: 100%;
+  }
+
+  .book-card {
+    grid-template-columns: minmax(96px, 132px) minmax(0, 1fr);
   }
 
   .admin-table,
@@ -808,6 +1029,15 @@ html[lang="dv"] .profile-heading {
   .profile-heading {
     font-size: 1.35rem;
   }
+
+  .book-card {
+    grid-template-columns: 1fr;
+  }
+
+  .book-cover {
+    width: min(180px, 100%);
+  }
+
 }
 
 @media (max-width: 380px) {

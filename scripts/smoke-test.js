@@ -107,6 +107,10 @@ async function main() {
     const search = await expectOk(await fetch(`${base}/?q=corruption`), "Search");
     if (!search.includes("acc-corruption-reform")) throw new Error("Search result missing seeded article.");
 
+    const tagFiltered = await expectOk(await fetch(`${base}/?tag=language`), "Tag filter");
+    if (!tagFiltered.includes("dhivehi-only-smoke-test")) throw new Error("Tag filter missing matching article.");
+    if (!tagFiltered.includes("tag-filter-bar")) throw new Error("Tag filter bar missing from homepage.");
+
     const article = await expectOk(await fetch(`${base}/articles/ban-gambling`), "Article page");
     if (!article.includes("ޖުވާކުޅުން")) throw new Error("Article page content missing.");
 
@@ -142,6 +146,14 @@ async function main() {
     const csrf = admin.match(/name="csrf" value="([^"]+)"/)?.[1];
     if (!csrf) throw new Error("Admin CSRF token missing.");
 
+    const booksAdmin = await expectOk(
+      await fetch(`${base}/admin/books`, {
+        headers: { Cookie: cookie }
+      }),
+      "Books admin dashboard"
+    );
+    if (!booksAdmin.includes("New book")) throw new Error("Books admin dashboard missing.");
+
     const png = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lxS9VwAAAABJRU5ErkJggg==",
       "base64"
@@ -154,7 +166,7 @@ async function main() {
     form.append("status", "published");
     form.append("title_dv", "ފޮޓޯ ޓެސްޓް");
     form.append("excerpt_dv", "ފޮޓޯ ޓެސްޓް ޚުލާސާ");
-    form.append("body_dv", "ފޮޓޯ އަޕްލޯޑް ޓެސްޓް.");
+    form.append("body_dv", "Formatted **bold** and ++underlined++ text.\n\n> Quoted line\n\n- First point\n- Second point");
     form.append("title_en", "Image upload smoke test");
     form.append("excerpt_en", "Image upload excerpt");
     form.append("body_en", "Image upload body.");
@@ -175,6 +187,10 @@ async function main() {
       await fetch(`${base}/articles/image-upload-smoke-test`),
       "Uploaded image article"
     );
+    if (!uploadedArticle.includes("<strong>bold</strong>")) throw new Error("Bold formatting was not rendered.");
+    if (!uploadedArticle.includes("<u>underlined</u>")) throw new Error("Underline formatting was not rendered.");
+    if (!uploadedArticle.includes("<blockquote>")) throw new Error("Quote formatting was not rendered.");
+    if (!uploadedArticle.includes("<li>First point</li>")) throw new Error("Bullet formatting was not rendered.");
     const uploadPath = uploadedArticle.match(/src="(\/uploads\/[^"]+\.png)"/)?.[1];
     if (!uploadPath) throw new Error("Uploaded image was not rendered on the article page.");
 
@@ -182,6 +198,36 @@ async function main() {
     if (!uploadedImage.ok || !uploadedImage.headers.get("content-type")?.startsWith("image/png")) {
       throw new Error("Uploaded image was not served correctly.");
     }
+
+    const bookForm = new FormData();
+    bookForm.append("csrf", csrf);
+    bookForm.append("id", "");
+    bookForm.append("slug", "smoke-test-book");
+    bookForm.append("status", "published");
+    bookForm.append("publication_date", "Forthcoming");
+    bookForm.append("order", "1");
+    bookForm.append("link", "https://example.com/book");
+    bookForm.append("title_dv", "Smoke test book");
+    bookForm.append("subtitle_dv", "Book subtitle");
+    bookForm.append("description_dv", "Book **description**.");
+    bookForm.append("title_en", "");
+    bookForm.append("subtitle_en", "");
+    bookForm.append("description_en", "");
+    bookForm.append("cover_alt_dv", "Book cover");
+    bookForm.append("cover_alt_en", "");
+    bookForm.append("cover", new Blob([png], { type: "image/png" }), "book.png");
+
+    const savedBook = await fetch(`${base}/admin/books/save`, {
+      method: "POST",
+      headers: { Cookie: cookie },
+      body: bookForm,
+      redirect: "manual"
+    });
+    if (savedBook.status !== 303) throw new Error(`Book save failed with HTTP ${savedBook.status}.`);
+
+    const profileWithBook = await expectOk(await fetch(`${base}/profile`), "Profile page with book");
+    if (!profileWithBook.includes("Smoke test book")) throw new Error("Published book missing from profile.");
+    if (!profileWithBook.includes("book-card")) throw new Error("Book card markup missing from profile.");
 
     console.log("Smoke test passed.");
   } finally {
